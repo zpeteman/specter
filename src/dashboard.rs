@@ -1,5 +1,5 @@
 use crate::utils::SysInfo;
-use crate::logo::get_logo;
+use crate::config::{Config, ColorScheme};
 use crossterm::{
     execute,
     style::{Color, Print, ResetColor, SetForegroundColor, Attribute, SetAttribute},
@@ -8,25 +8,56 @@ use crossterm::{
 use gfxinfo::active_gpu;
 use std::io::stdout;
 
+/// Convert color string to Color enum
+fn str_to_color(color_str: &str) -> Color {
+    match color_str.to_lowercase().as_str() {
+        "black" => Color::Black,
+        "red" => Color::Red,
+        "green" => Color::Green,
+        "yellow" => Color::Yellow,
+        "blue" => Color::Blue,
+        "magenta" => Color::Magenta,
+        "cyan" => Color::Cyan,
+        "white" => Color::White,
+        "grey" => Color::Grey,
+        "darkred" => Color::DarkRed,
+        "darkgreen" => Color::DarkGreen,
+        "darkyellow" => Color::DarkYellow,
+        "darkblue" => Color::DarkBlue,
+        "darkmagenta" => Color::DarkMagenta,
+        "darkcyan" => Color::DarkCyan,
+        "darkgrey" => Color::DarkGrey,
+        _ => Color::White, // default
+    }
+}
+
 /// Render a horizontal bar for usage with colors
-fn render_bar(current: f32, total: f32, length: usize) -> String {
+fn render_bar(current: f32, total: f32, bar_style: &crate::config::BarStyle, color_scheme: &ColorScheme, element: &str) -> String {
     let percentage = (current / total) * 100.0;
-    let filled = ((current / total) * length as f32).round() as usize;
-    let empty = length - filled;
+    let filled = ((current / total) * bar_style.length as f32).round() as usize;
+    let empty = bar_style.length - filled;
     
-    // Color coding based on usage
+    // Color coding based on usage and element type
     let color = if percentage > 90.0 {
         Color::Red
     } else if percentage > 70.0 {
         Color::Yellow
     } else {
-        Color::Green
+        match element {
+            "cpu" => str_to_color(&color_scheme.cpu),
+            "gpu" => str_to_color(&color_scheme.gpu),
+            "ram" => str_to_color(&color_scheme.ram),
+            _ => Color::Green,
+        }
     };
 
     format!(
         "{}{}{}",
         SetForegroundColor(color),
-        format!("[{}{}]", "█".repeat(filled), "░".repeat(empty)),
+        format!("[{}{}]", 
+            bar_style.filled.to_string().repeat(filled), 
+            bar_style.empty.to_string().repeat(empty)
+        ),
         ResetColor
     )
 }
@@ -52,128 +83,183 @@ fn format_uptime(seconds: u64) -> String {
     let minutes = (seconds % 3600) / 60;
     
     if days > 0 {
-        format!("{}d {}h {}m", days, hours, minutes)
+        format!("{} days, {} hrs, {} mins", days, hours, minutes)
     } else if hours > 0 {
-        format!("{}h {}m", hours, minutes)
+        format!("{} hrs, {} mins", hours, minutes)
     } else {
-        format!("{}m", minutes)
+        format!("{} mins", minutes)
     }
 }
 
+/// Print centered text with borders
+fn print_centered_line(text: &str, width: usize, border_style: &crate::config::BorderStyle, color: Color) {
+    let text_len = text.chars().count();
+    let padding = (width - text_len) / 2;
+    let left_padding = " ".repeat(padding);
+    let right_padding = " ".repeat(width - text_len - padding);
+    
+    execute!(
+        stdout(),
+        SetForegroundColor(color),
+        SetAttribute(Attribute::Bold),
+        Print(format!("{}{}{}{}{}\n", 
+            border_style.vertical, 
+            left_padding, 
+            text, 
+            right_padding, 
+            border_style.vertical
+        )),
+        ResetColor
+    ).unwrap();
+}
+
 /// Render the enhanced dashboard
-pub fn render_dashboard(info: &SysInfo) {
+pub fn render_dashboard(info: &SysInfo, config: &Config) {
     execute!(stdout(), Clear(ClearType::All)).unwrap();
 
-    // Get logo based on OS version
-    let logo = get_logo(&info.os_version);
-
-    // Try to get GPU info
-    let gpu_info = match active_gpu() {
-        Ok(gpu) => {
-            let name = gpu.model();
-            let vendor = gpu.vendor();
-            let usage = gpu.info().load_pct() as f32;
-            
-            // Simplified GPU memory info since the memory() method doesn't exist
-            format!(
-                "GPU: {} ({}) - {:.1}% {}",
-                name, 
-                vendor, 
-                usage, 
-                render_bar(usage, 100.0, 15)
-            )
-        }
-        Err(_) => "GPU: N/A".to_string(),
-    };
-
-    // Build stats lines with better formatting
-    let stats = vec![
-        format!("{}@{}", info.hostname, info.os),
-        format!("{}", "─".repeat(30)),
-        format!("OS: {} {}", info.os, info.os_version),
-        format!("Kernel: {}", info.kernel_version),
-        format!("Uptime: {}", format_uptime(info.uptime)),
-        format!("Motherboard: {}", info.motherboard),
-        "".to_string(), // Empty line as separator
-        format!(
-            "CPU: {} - {:.1}% {}",
-            info.cpu_name,
-            info.cpu_usage,
-            render_bar(info.cpu_usage, 100.0, 15)
-        ),
-        format!("Temp: {:.1}°C", info.temperature),
-        "".to_string(), // Empty line as separator
-        gpu_info,
-        "".to_string(), // Empty line as separator
-        format!(
-            "RAM: {}/{} - {:.1}% {}",
-            format_bytes(info.used_memory),
-            format_bytes(info.total_memory),
-            (info.used_memory as f64 / info.total_memory as f64) * 100.0,
-            render_bar(info.used_memory as f32, info.total_memory as f32, 15)
-        ),
-    ];
-
-    // Print header
-    execute!(
-        stdout(),
-        SetForegroundColor(Color::Magenta),
-        SetAttribute(Attribute::Bold),
-        Print("╔══════════════════════════════════════════════════╗\n"),
-        Print("║               SYSTEM DASHBOARD                   ║\n"),
-        Print("╚══════════════════════════════════════════════════╝\n"),
-        ResetColor
-    )
-    .unwrap();
-
-    println!();
-
-    // Print logo + stats side by side
-    let max_logo_lines = logo.len().max(stats.len());
+    let border = &config.appearance.border_style;
+    let colors = &config.appearance.color_scheme;
+    let display = &config.display;
     
-    for i in 0..max_logo_lines {
-        let logo_line = logo.get(i).unwrap_or(&"");
-        let stats_line = stats.get(i).map(|s| s.as_str()).unwrap_or("");
+    let width = 60;
 
-        // Color logo based on OS
-        let logo_color = if info.os_version.contains("10") {
-            Color::Blue
-        } else if info.os_version.contains("11") {
-            Color::Cyan
-        } else {
-            Color::Magenta
-        };
-
+    // Header
+    if config.appearance.show_borders {
         execute!(
             stdout(),
-            SetForegroundColor(logo_color),
-            Print(format!("{:<20}", logo_line)),
+            SetForegroundColor(str_to_color(&colors.borders)),
+            Print(format!("{}{}{}\n", 
+                border.top_left, 
+                border.horizontal.to_string().repeat(width - 2), 
+                border.top_right
+            )),
             ResetColor
-        )
-        .unwrap();
-
-        // Color stats based on content
-        if stats_line.contains("CPU") || stats_line.contains("GPU") || stats_line.contains("RAM") {
-            execute!(stdout(), SetForegroundColor(Color::Yellow)).unwrap();
-        } else if stats_line.contains("Temp") && info.temperature > 70.0 {
-            execute!(stdout(), SetForegroundColor(Color::Red)).unwrap();
-        } else if !stats_line.is_empty() && !stats_line.contains("─") {
-            execute!(stdout(), SetForegroundColor(Color::White)).unwrap();
-        }
-
-        println!("   {}", stats_line);
-        execute!(stdout(), ResetColor).unwrap();
+        ).unwrap();
     }
 
-    // Print footer
-    println!();
-    execute!(
-        stdout(),
-        SetForegroundColor(Color::Magenta),
-        Print("╔══════════════════════════════════════════════════╗\n"),
-        Print("║                 END OF REPORT                    ║\n"),
-        Print("╚══════════════════════════════════════════════════╝\n"),
-        ResetColor
-    )
-    .unwrap();
+    print_centered_line(&config.appearance.title, width, border, str_to_color(&colors.title));
+
+    if config.appearance.show_borders {
+        execute!(
+            stdout(),
+            SetForegroundColor(str_to_color(&colors.borders)),
+            Print(format!("{}{}{}\n", 
+                border.vertical, 
+                " ".repeat(width - 2), 
+                border.vertical
+            )),
+            ResetColor
+        ).unwrap();
+    }
+
+    // System Info Section
+    print_centered_line(&format!("{}@{}", info.hostname, info.os), width, border, str_to_color(&colors.header));
+    
+    let mut info_lines = Vec::new();
+    
+    info_lines.push(format!("OS: {} {}", info.os, info.os_version));
+    
+    if display.show_kernel {
+        info_lines.push(format!("Kernel: {}", info.kernel_version));
+    }
+    
+    if display.show_uptime {
+        info_lines.push(format!("Uptime: {}", format_uptime(info.uptime)));
+    }
+    
+    if display.show_motherboard {
+        info_lines.push(format!("Motherboard: {}", info.motherboard));
+    }
+
+    // Add empty line for spacing
+    info_lines.push("".to_string());
+
+    // Hardware Info Section
+    info_lines.push(format!(
+        "CPU: {} - {:.1}% {}",
+        if info.cpu_name.len() > 30 {
+            format!("{}...", &info.cpu_name[..30])
+        } else {
+            info.cpu_name.clone()
+        },
+        info.cpu_usage,
+        render_bar(info.cpu_usage, 100.0, &display.bar_style, colors, "cpu")
+    ));
+
+    info_lines.push("".to_string());
+
+    // GPU Info
+    match active_gpu() {
+        Ok(gpu) => {
+            let name = gpu.model();
+            let usage = gpu.info().load_pct() as f32;
+            info_lines.push(format!(
+                "GPU: {} - {:.1}% {}",
+                if name.len() > 25 {
+                    format!("{}...", &name[..25])
+                } else {
+                    name.to_string()
+                },
+                usage,
+                render_bar(usage, 100.0, &display.bar_style, colors, "gpu")
+            ));
+        }
+        Err(_) => {
+            info_lines.push("GPU: N/A".to_string());
+        }
+    }
+
+    info_lines.push("".to_string());
+
+    // RAM Info
+    info_lines.push(format!(
+        "RAM: {}/{} - {:.1}% {}",
+        format_bytes(info.used_memory),
+        format_bytes(info.total_memory),
+        (info.used_memory as f64 / info.total_memory as f64) * 100.0,
+        render_bar(info.used_memory as f32, info.total_memory as f32, &display.bar_style, colors, "ram")
+    ));
+
+    // Display all info lines
+    for line in info_lines {
+        if line.is_empty() {
+            execute!(
+                stdout(),
+                SetForegroundColor(str_to_color(&colors.borders)),
+                Print(format!("{}{}{}\n", 
+                    border.vertical, 
+                    " ".repeat(width - 2), 
+                    border.vertical
+                )),
+                ResetColor
+            ).unwrap();
+        } else {
+            execute!(
+                stdout(),
+                SetForegroundColor(str_to_color(&colors.borders)),
+                Print(border.vertical),
+                ResetColor,
+                SetForegroundColor(Color::White),
+                Print(format!(" {:<width$} ", line, width = width - 3)),
+                SetForegroundColor(str_to_color(&colors.borders)),
+                Print(border.vertical),
+                ResetColor,
+                Print("\n")
+            ).unwrap();
+        }
+    }
+
+    // Footer
+    if config.appearance.show_borders {
+        execute!(
+            stdout(),
+            SetForegroundColor(str_to_color(&colors.borders)),
+            Print(format!("{}{}{}\n", 
+                border.bottom_left, 
+                border.horizontal.to_string().repeat(width - 2), 
+                border.bottom_right
+            )),
+            ResetColor
+        ).unwrap();
+    }
 }

@@ -1,0 +1,34 @@
+[appearance]
+title = "SPECTER SYSTEM DASHBOARD"
+show_logo = false
+show_borders = true
+compact_mode = false
+
+[appearance.border_style]
+top_left = "╔"
+top_right = "╗"
+bottom_left = "╚"
+bottom_right = "╝"
+horizontal = "═"
+vertical = "║"
+
+[appearance.color_scheme]
+title = "magenta"
+header = "cyan"
+cpu = "yellow"
+gpu = "green"
+ram = "red"
+temp = "blue"
+logo = "cyan"
+borders = "magenta"
+
+[display]
+show_temperature = true
+show_motherboard = true
+show_uptime = true
+show_kernel = true
+
+[display.bar_style]
+filled = "█"
+empty = "░"
+length = 10
