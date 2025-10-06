@@ -7,3 +7,4 @@ edition = "2021"
 crossterm = "0.26"
 sysinfo = "0.29"
 chrono = "0.4"
+gfxinfo = { version = "0.1.2", features = ["gpu_info"] }
